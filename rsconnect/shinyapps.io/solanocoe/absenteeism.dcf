@@ -1,0 +1,12 @@
+name: absenteeism
+title: absenteeism
+username: solanocoe
+account: solanocoe
+server: shinyapps.io
+hostUrl: https://api.shinyapps.io/v1
+appId: 10251683
+bundleId: 9457466
+url: https://solanocoe.shinyapps.io/absenteeism/
+version: 1
+asMultiple: FALSE
+asStatic: FALSE

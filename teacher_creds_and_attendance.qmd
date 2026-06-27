@@ -1,0 +1,567 @@
+---
+title: "Teacher Credentials and Absenteeism in CA Schools"
+format: 
+  typst:
+    fig-format: png
+    fig-dpi: 300
+    margin:
+      top: 1.6in
+      left: 1in
+      right: 1in
+      bottom: 0.7in
+---
+
+```{r setup}
+#| include: false
+
+library(tidyverse)
+library(openxlsx)
+# library(flextable)
+library(gt)
+library(modelsummary)
+library(showtext)
+library(yaml)
+library(ggrepel)
+
+# tamo24 <- read_tsv("https://www3.cde.ca.gov/demo-downloads/tamo/tamo2324.txt")
+# tamo23 <- read_tsv("https://www3.cde.ca.gov/demo-downloads/tamo/tamo2223.txt")
+# tamo22 <- read_tsv(
+#   "https://www3.cde.ca.gov/demo-downloads/tamo/tamo2122-v2.txt"
+# )
+# tamo21 <- read_tsv(
+#   "https://www3.cde.ca.gov/demo-downloads/tamo/tamo2021-v2.txt"
+# )
+
+# absent25 <- read_tsv(
+#   "https://www3.cde.ca.gov/demo-downloads/attendance/chronicabsenteeism25.txt"
+# ) |>
+#   mutate(across(
+#     starts_with("Chronic"),
+#     ~ parse_number(str_replace_all(., "\\*", ""))
+#   ))
+
+# absent24 <- read_tsv(
+#   "https://www3.cde.ca.gov/demo-downloads/attendance/chronicabsenteeism24.txt"
+# ) |>
+#   mutate(across(
+#     starts_with("Chronic"),
+#     ~ parse_number(str_replace_all(., "\\*", ""))
+#   ))
+# absent23 <- read_tsv(
+#   "https://www3.cde.ca.gov/demo-downloads/attendance/chronicabsenteeism23.txt"
+# ) |>
+#   mutate(across(
+#     starts_with("Chronic"),
+#     ~ parse_number(str_replace_all(., "\\*", ""))
+#   ))
+# absent22 <- read_tsv(
+#   "https://www3.cde.ca.gov/demo-downloads/attendance/chronicabsenteeism22-v3.txt"
+# ) |>
+#   mutate(across(
+#     starts_with("Chronic"),
+#     ~ parse_number(str_replace_all(., "\\*", ""))
+#   ))
+# absent21 <- read_tsv(
+#   "https://www3.cde.ca.gov/demo-downloads/attendance/chronicabsenteeism21.txt"
+# )
+
+# tamo <- bind_rows(tamo21, tamo22, tamo23, tamo24) |>
+#   janitor::clean_names()
+
+# write_csv(tamo, "data/tamo.csv")
+
+# absent <- bind_rows(absent25, absent24, absent23, absent22, absent21) |>
+#   janitor::clean_names()
+
+# write_csv(absent, "data/absent.csv")
+
+tamo <- read_csv("data/tamo.csv") |>
+  mutate(
+    charter_school = case_match(
+      charter_school,
+      "Y" ~ "Yes",
+      "N" ~ "No",
+      .default = charter_school
+    ),
+    dass = case_match(
+      dass,
+      "Y" ~ "Yes",
+      "N" ~ "No",
+      .default = dass
+    )
+  )
+absent <- read_csv("data/absent.csv")
+
+years = c(
+  # "2021-22",
+  "2022-23",
+  "2023-24"
+)
+
+brand <- read_yaml("_brand.yml")
+heading_font <- brand$typography$headings
+base_font <- brand$typography$base
+
+font_add_google(heading_font)
+font_add(base_font, regular = "arial.ttf")
+showtext_auto()
+
+showtext_opts(dpi = 300)
+
+```
+
+
+```{r}
+#| label: fig-theme
+#| include: false
+
+theme_scoe <- function() {
+  theme_minimal() +
+    theme(
+      plot.title = element_text(size = 20, hjust = 0.5, family = heading_font)
+    ) +
+    theme(axis.title = element_text(size = 14, family = base_font)) +
+    theme(axis.text = element_text(size = 12, family = base_font)) +
+    theme(legend.title = element_text(size = 14, family = base_font)) +
+    theme(legend.text = element_text(size = 12, family = base_font)) +
+    theme(legend.position = "bottom")
+}
+
+```
+
+This report discusses the relationship between teacher credentialing and chronic absenteeism rates in California schools. We look specifically at chronic absenteeism among students with disabilities and schools within Vacaville Unified School District (VUSD) beginning on page 3. For the purposes of this report, the percentage of credentialed teachers is given by the percentage of teachers with a "clear or preliminary teaching credential" given in the Teacher Assignment Monitoring Outcomes data file provided by the CA Department of Education ([CDE: TAMO](https://www.cde.ca.gov/ds/ad/tamo.asp)).
+
+
+## Credentialing and Absenteeism in CA Schools
+
+The figure below shows the relationship between the percentage of teachers with clear credentials and the chronic absenteeism rate for California schools for the two academic year 2022-23 and 2023-24. Each point represents a school for one academic year from 2022 to 2024, colored by grade span. Most schools are represented in the data twice -- once for each academic year. The trend line suggests that there is a negative relationship between the percentage of teachers with clear credentials and chronic absenteeism rates: schools with higher percentages of teachers with clear credentials tend to have lower absenteeism rates. This effect is more pronounced in high schools (green dots and line).
+
+```{r}
+#| label: statewide_schools_all
+#| echo: false
+#| warning: false
+#| fig-width: 8
+#| fig-height: 5.1
+
+school_absent <-
+  absent |>
+  filter(
+    academic_year %in% years,
+    aggregate_level == "S",
+    reporting_category == "TA"
+  )
+
+school_tamo <-
+  tamo |>
+  filter(
+    academic_year %in% years,
+    aggregate_level == "S",
+    subject_area == "TA",
+    teacher_credential_level == "ALL",
+    teacher_experience_level == "ALL"
+  )
+
+school_tamo_absent <-
+  school_absent |>
+  left_join(
+    school_tamo,
+    by = join_by(
+      academic_year,
+      aggregate_level,
+      county_code,
+      district_code,
+      school_code,
+      county_name,
+      district_name,
+      school_name,
+      charter_school,
+      dass
+    )
+  ) |>
+  drop_na(c(chronic_absenteeism_rate, clear_fte_percent)) |>
+  mutate(
+    grade_level = case_match(
+      school_grade_span,
+      "ALL" ~ "All grades",
+      "GR69" ~ "Grades 6-9",
+      "GR912" ~ "Grades 9-12",
+      "GRK12" ~ "Grades K-12",
+      "GRK6" ~ "Grades K-6"
+    )
+  )
+
+# Calculate overall model statistics for the caption
+mod_all <- lm(
+  chronic_absenteeism_rate ~ clear_fte_percent,
+  data = school_tamo_absent
+)
+sm_all <- summary(mod_all)
+cf_all <- sm_all$coefficients["clear_fte_percent", "Estimate"]
+pv_all <- sm_all$coefficients["clear_fte_percent", "Pr(>|t|)"]
+r2_all <- sm_all$adj.r.squared
+
+cap_all <- sprintf(
+  "Overall Model Stats: Coefficient = %.2f, p-value %s, Adjusted R² = %.3f",
+  cf_all,
+  ifelse(pv_all < 0.001, "< 0.001", sprintf("= %.3f", pv_all)),
+  r2_all
+)
+
+school_tamo_absent |>
+  ggplot(aes(
+    x = clear_fte_percent / 100,
+    y = chronic_absenteeism_rate / 100,
+    color = grade_level
+  )) +
+  geom_point() +
+  geom_smooth(method = "lm") +
+  scale_x_continuous(labels = scales::label_percent()) +
+  scale_y_continuous(labels = scales::label_percent()) +
+  labs(
+    title = str_wrap(
+      "Clear FTE Percent vs Chronic Absenteeism for CA Schools 2022-2024",
+      45
+    ),
+    x = "Percent Clear FTE",
+    y = "Chronic Absenteeism Rate",
+    color = "Grade Level",
+    caption = cap_all
+  ) +
+  theme_scoe()
+
+```
+
+```{r}
+#| label: regression_table
+#| include: false
+
+# 1. Create a list of models, one for each grade span
+models_list <- school_tamo_absent |>
+  split(~grade_level) |>
+  map(~ lm(chronic_absenteeism_rate ~ clear_fte_percent, data = .x))
+
+# 2. Pass the list to msummary
+msummary(
+  models_list,
+  stars = TRUE,
+  output = "flextable"
+)
+
+```
+
+A statistical test confirms that the relationship is statistically significant, though a large amount of the variation in chronic absenteeism rates is not explained by clear credentialing, indicating that other factors are also at play. No other factors were included in this analysis leaving open many questions about the interconnectedness and the causal direction of these variables and their relationship with countless other factors.
+
+## Credentialing and Absenteeism among Students with Disabilities
+
+There is also a relationship between teacher credentialing rates and chronic absenteeism rates among students with disabilities, but the effect is even smaller and much less of the variation is accounted for by the credentialing rate. The following figure shows the rates of chronic absenteeism among students with disabilities against the percentage of teachers with clear credentials with trendlines for the school grade levels.
+
+```{r}
+#| label: statewide_schools_sped
+#| echo: false
+#| warning: false
+#| fig-width: 8
+#| fig-height: 5.4
+
+sped_absent <-
+  absent |>
+  filter(
+    academic_year %in% years,
+    aggregate_level == "S",
+    reporting_category == "SD"
+  )
+
+sped_tamo_absent <-
+  sped_absent |>
+  left_join(
+    school_tamo,
+    by = join_by(
+      academic_year,
+      aggregate_level,
+      county_code,
+      district_code,
+      school_code,
+      county_name,
+      district_name,
+      school_name,
+      charter_school,
+      dass
+    )
+  ) |>
+  drop_na(c(chronic_absenteeism_rate, clear_fte_percent)) |>
+  mutate(
+    grade_level = case_match(
+      school_grade_span,
+      "ALL" ~ "All grades",
+      "GR69" ~ "Grades 6-9",
+      "GR912" ~ "Grades 9-12",
+      "GRK12" ~ "Grades K-12",
+      "GRK6" ~ "Grades K-6"
+    )
+  )
+
+# Calculate overall model statistics for SPED
+mod_sped <- lm(
+  chronic_absenteeism_rate ~ clear_fte_percent,
+  data = sped_tamo_absent
+)
+sm_sped <- summary(mod_sped)
+cf_sped <- sm_sped$coefficients["clear_fte_percent", "Estimate"]
+pv_sped <- sm_sped$coefficients["clear_fte_percent", "Pr(>|t|)"]
+r2_sped <- sm_sped$adj.r.squared
+
+cap_sped <- sprintf(
+  "Overall Model Stats: Coefficient = %.2f, p-value %s, Adjusted R² = %.3f",
+  cf_sped,
+  ifelse(pv_sped < 0.001, "< 0.001", sprintf("= %.3f", pv_sped)),
+  r2_sped
+)
+
+sped_tamo_absent |>
+  ggplot(aes(
+    x = clear_fte_percent / 100,
+    y = chronic_absenteeism_rate / 100,
+    color = grade_level
+  )) +
+  geom_point() +
+  geom_smooth(method = "lm") +
+  scale_x_continuous(labels = scales::label_percent()) +
+  scale_y_continuous(labels = scales::label_percent()) +
+  labs(
+    title = str_wrap(
+      "Clear FTE Percent vs Chronic Absenteeism among Students with Disabilities for CA Schools 2022-2024",
+      45
+    ),
+    x = "Percent Clear FTE",
+    y = "Chronic Absenteeism Rate",
+    color = "Grade Level",
+    caption = cap_sped
+  ) +
+  theme_scoe()
+
+```
+
+```{r}
+#| label: regression_table_sped
+#| include: false
+
+# 1. Create a list of models, one for each grade span
+models_list_sped <- sped_tamo_absent |>
+  split(~grade_level) |>
+  map(~ lm(chronic_absenteeism_rate ~ clear_fte_percent, data = .x))
+
+# 2. Pass the list to msummary
+msummary(
+  models_list_sped,
+  stars = TRUE,
+  output = "flextable"
+)
+
+```
+
+{{< pagebreak >}}
+
+## Vacaville Unified Schools
+
+LEAs can be assigned green provided a student group's chronic absenteeism declines (by at least 0.5%) _and_ is equal to or below 10% ([CDE](https://www.cde.ca.gov/ta/ac/cm/fivebyfivecolortables.asp)). To earn green while maintaining, the chronic absenteeism rate needs to be 5% or less. By redoing the statewide figure, with VUSD schools highlighted, we can see that VUSD schools follow the trend where schools with higher percentages of teachers with clear credentials have lower rates of chronic absenteeism. A statistical test also suggests a relationship and with less variation around other factors, the teacher credentialling percentage seems to be a strong explainer of chronic absenteeism rates. With a much smaller sample size, the few outliers -- Shereene Wilkerson Academy of Excellence and Ernest Kimme Charter Academy -- necessitate considering the local context of these schools. Other factors at these particular schools are likely related to _both_ the rates of teacher credentialing and chronic absenteeism making the relationship more complex.
+
+```{r}
+#| label: statewide_schools_vusd
+#| echo: false
+#| warning: false
+#| fig-width: 8
+#| fig-height: 5.5
+
+school_absent_vusd <-
+  absent |>
+  filter(
+    academic_year %in% years,
+    aggregate_level == "S",
+    reporting_category == "TA"
+  ) |>
+  mutate(vusd = district_name == "Vacaville Unified")
+
+# Join and prepare the data
+school_tamo_absent_vusd <-
+  school_absent_vusd |>
+  left_join(
+    school_tamo,
+    by = join_by(
+      academic_year,
+      aggregate_level,
+      county_code,
+      district_code,
+      school_code,
+      county_name,
+      district_name,
+      school_name,
+      charter_school,
+      dass
+    )
+  ) |>
+  drop_na(c(chronic_absenteeism_rate, clear_fte_percent)) |>
+  mutate(
+    grade_level = case_match(
+      school_grade_span,
+      "ALL" ~ "All grades",
+      "GR69" ~ "Grades 6-9",
+      "GR912" ~ "Grades 9-12",
+      "GRK12" ~ "Grades K-12",
+      "GRK6" ~ "Grades K-6"
+    )
+  )
+
+# Calculate VUSD specific model statistics for the caption
+df_vusd_only <- school_tamo_absent_vusd |> filter(vusd == TRUE)
+mod_vusd <- lm(
+  chronic_absenteeism_rate ~ clear_fte_percent,
+  data = df_vusd_only
+)
+sm_vusd <- summary(mod_vusd)
+cf_vusd <- sm_vusd$coefficients["clear_fte_percent", "Estimate"]
+pv_vusd <- sm_vusd$coefficients["clear_fte_percent", "Pr(>|t|)"]
+r2_vusd <- sm_vusd$adj.r.squared
+
+cap_vusd <- sprintf(
+  "VUSD Only Stats: Coefficient = %.2f, p-value %s, Adjusted R² = %.3f",
+  cf_vusd,
+  ifelse(pv_vusd < 0.001, "< 0.001", sprintf("= %.3f", pv_vusd)),
+  r2_vusd
+)
+
+# Define a threshold for outliers
+vusd_labels <- school_tamo_absent_vusd |>
+  filter(vusd == TRUE) |>
+  filter(chronic_absenteeism_rate > 40 | clear_fte_percent < 70)
+
+school_tamo_absent_vusd |>
+  drop_na(grade_level) |>
+  arrange(vusd) |>
+  ggplot(aes(x = clear_fte_percent / 100, y = chronic_absenteeism_rate / 100)) +
+  # Statewide background points
+  geom_point(
+    data = filter(school_tamo_absent_vusd, !vusd),
+    color = "grey85",
+    alpha = 0.4,
+    size = 1
+  ) +
+  # VUSD Highlight points
+  geom_point(
+    data = filter(school_tamo_absent_vusd, vusd),
+    aes(color = "VUSD"),
+    size = 2
+  ) +
+  # Statewide trendlines by grade level using linetype to preserve color legend
+  geom_smooth(
+    aes(linetype = grade_level),
+    method = "lm",
+    color = "black",
+    se = FALSE,
+    linewidth = 0.5,
+    alpha = 0.5
+  ) +
+  # Outlier labels
+  geom_text_repel(
+    data = vusd_labels,
+    aes(label = school_name),
+    size = 3,
+    min.segment.length = 0,
+    box.padding = 0.5,
+    family = base_font
+  ) +
+  scale_x_continuous(labels = scales::label_percent()) +
+  scale_y_continuous(labels = scales::label_percent()) +
+  scale_color_manual(values = c("VUSD" = "#962c40")) +
+  labs(
+    title = str_wrap("VUSD Performance Relative to CA Statewide Trends", 45),
+    subtitle = "Trendlines represent statewide averages by grade span",
+    x = "Percent Clear FTE",
+    y = "Chronic Absenteeism Rate",
+    color = NULL,
+    linetype = "Statewide Trend",
+    caption = cap_vusd
+  ) +
+  theme_scoe() +
+  guides(linetype = guide_legend(nrow = 2)) + # <-- Wraps the legend
+  theme(plot.margin = margin(b = 20, unit = "pt")) # <-- Adds bottom padding
+
+```
+
+```{r}
+#| label: regression_table_vusd
+#| include: false
+
+# 1. Create a list of models, one for each grade span
+models_list_vusd <- lm(
+  chronic_absenteeism_rate ~ clear_fte_percent,
+  data = df_vusd_only
+)
+
+# 2. Pass the list to msummary
+msummary(
+  models_list_vusd,
+  stars = TRUE,
+  output = "flextable"
+)
+
+```
+
+The following table lists the percentages of teachers with clear credentials for each school alongside the school's rates for chronic absenteeism for all students and students with disabilities.
+
+```{r}
+#| label: vusd_table
+#| echo: false
+
+# Extract just the essential columns from tamo to prevent .x / .y duplicate column generation
+vusd_tamo_clean <- school_tamo |>
+  filter(district_name == "Vacaville Unified", academic_year %in% years) |>
+  select(academic_year, school_name, clear_fte_percent) |>
+  drop_na(clear_fte_percent)
+
+vusd_schools <-
+  absent |>
+  drop_na(chronic_absenteeism_rate) |>
+  filter(
+    district_name == "Vacaville Unified",
+    aggregate_level == "S",
+    academic_year %in% years,
+    reporting_category %in% c("TA", "SD")
+  ) |>
+  select(
+    academic_year,
+    school_name,
+    reporting_category,
+    chronic_absenteeism_rate
+  ) |>
+  pivot_wider(
+    names_from = reporting_category,
+    values_from = chronic_absenteeism_rate
+  ) |>
+  left_join(vusd_tamo_clean, by = join_by(academic_year, school_name)) |>
+  select(school_name, academic_year, clear_fte_percent, TA, SD)
+
+vusd_schools |>
+  arrange(school_name, academic_year) |>
+  mutate(
+    clear_fte_percent = clear_fte_percent / 100,
+    TA = TA / 100,
+    SD = SD / 100
+  ) |>
+  group_by(school_name) |>
+  gt() |>
+  opt_table_font(font = "Arial") |> # <-- ADD THIS LINE to fix font family warnings
+  fmt_percent(columns = c(clear_fte_percent, TA, SD), decimals = 1) |>
+  cols_label(
+    academic_year = "Academic Year",
+    clear_fte_percent = "Percent Clear FTE",
+    TA = "Chronic Absenteeism: All Students",
+    SD = "Chronic Absenteeism: Students with Disabilities"
+  ) |>
+  tab_options(
+    table.width = pct(100),
+    column_labels.font.weight = "bold",
+    table.font.weight = "regular" # <-- ADD THIS LINE to fix "initial" weight warnings
+  )
+
+```
+
+Report prepared by Solano County Office of Education Assessment Research and Evaluation team. Email Dr. Tacey Rodgers trodgers\@solanocoe.net and Joseph Knapp jknapp\@solanocoe.net with any questions.

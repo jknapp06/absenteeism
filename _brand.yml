@@ -1,0 +1,19 @@
+color:
+  palette:
+    red: "#8B0000"
+    gold: "#FEBE0D"
+  background: white
+  foreground: "#636363"
+  primary: "#0056b3"
+
+logo:
+  medium: scoe_logo.png
+
+typography:
+  fonts:
+    - family: Arial
+      source: google
+    - family: Montserrat
+      source: google
+  base: Arial
+  headings: Montserrat
